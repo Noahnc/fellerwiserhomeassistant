@@ -101,14 +101,14 @@ class FellerCover(CoverEntity):
         self._position = kwargs.get(ATTR_POSITION, 100)
         result = await self._client.set_cover_level_async(self._wiser_id, 0)
         self._state = True
-        self._position = 100 - (result.data["target_state"]["level"] / 100)
+        self._position = int(100 - result.data["target_state"]["level"] / 100)
 
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         self._position = kwargs.get(ATTR_POSITION, 100)
         result = await self._client.set_cover_level_async(self._wiser_id, 10000)
         self._state = True
-        self._position = 100 - (result.data["target_state"]["level"] / 100)
+        self._position = int(100 - result.data["target_state"]["level"] / 100)
 
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         self._position = kwargs.get(ATTR_POSITION, 100)
@@ -116,7 +116,7 @@ class FellerCover(CoverEntity):
             self._wiser_id, (100 - self._position) * 100
         )
         self._state = True
-        self._position = 100 - (result.data["target_state"]["level"] / 100)
+        self._position = int(100 - result.data["target_state"]["level"] / 100)
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
         await self._client.send_load_ctrl_event_async(
@@ -128,7 +128,7 @@ class FellerCover(CoverEntity):
 
         # ha: 100 = open, 0 = closed
         # feller: 10000 = closed, 0 = open
-        self._position = 100 - (result.data["state"]["level"] / 100)
+        self._position = int(100 - result.data["state"]["level"] / 100)
 
         if result.data["state"]["moving"] == "stop":
             self._is_closing = False
@@ -175,7 +175,7 @@ class FellerCover(CoverEntity):
         position = message["state"]["level"]
         moving = message["state"]["moving"]
 
-        self._position = 100 - (position / 100)
+        self._position = int(100 - position / 100)
 
         if moving == "stop":
             self._is_closing = False
