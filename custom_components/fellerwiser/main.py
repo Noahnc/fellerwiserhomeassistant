@@ -1,15 +1,16 @@
-"""Platform for light integration."""
+"""Websocket connection to the Wiser gateway."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import socket
 
 import websockets
 
 _LOGGER = logging.getLogger(__name__)
+
+RECONNECT_DELAY_SECONDS = 10
 
 WISER_ENTITIES = []
 
@@ -17,59 +18,62 @@ WISER_ENTITIES = []
 async def establish_websocket(host, apikey):
     """Establishes a websocket connection to the Wiser API and updates entities based on the messages received."""
 
+    connection_lost = False
+
     while True:
         _LOGGER.info("Creating new websocket connection")
         try:
+            # Keep the default ping timeout: without it a silently dropped
+            # connection is not detected and recv() blocks.
             async with websockets.connect(
                 "ws://" + host + "/api",
                 additional_headers={"authorization": "Bearer " + apikey},
-                ping_timeout=None,
             ) as ws:
+                if connection_lost:
+                    _LOGGER.warning("Websocket connection to Wiser restored")
+                    connection_lost = False
+                    _refresh_entities()
+
                 while True:
-                    await _handle_websocket_message(ws)
+                    _handle_websocket_message(await ws.recv())
 
-        except socket.gaierror:
-            _LOGGER.error("Websocket connection error, retrying in 10 sec")
-            await asyncio.sleep(10)
-            continue
-        except ConnectionRefusedError:
-            _LOGGER.error("Configured host refused connection, retrying in 10 sec")
-            await asyncio.sleep(10)
-            continue
-        except Exception as e:
-            _LOGGER.error("Unhadled Exception occured in WebSocket loop: %s", e)
-            continue
+        except Exception as e:  # noqa: BLE001
+            connection_lost = True
+            _LOGGER.warning(
+                "Websocket connection to Wiser failed, retrying in %s sec: %r",
+                RECONNECT_DELAY_SECONDS,
+                e,
+            )
+
+        await asyncio.sleep(RECONNECT_DELAY_SECONDS)
 
 
-async def _handle_websocket_message(ws):
+def _refresh_entities():
+    """Fetch the current states, since changes during the outage were missed."""
+    for entity in WISER_ENTITIES:
+        # hass is None for entities disabled in the registry
+        if entity.hass is not None:
+            entity.async_schedule_update_ha_state(force_refresh=True)
+
+
+def _handle_websocket_message(result):
+    _LOGGER.debug("Received the following message from wiser: %s", result)
+
+    # A single bad message must not tear down the connection
     try:
-        result = await asyncio.wait_for(ws.recv(), timeout=None)
-    except (TimeoutError, websockets.exceptions.ConnectionClosed):
-        try:
-            pong = await ws.ping()
-            await asyncio.wait_for(pong, timeout=None)
-            _LOGGER.info("Ping OK, keeping connection alive")
-        except:
-            _LOGGER.info("Ping error - retrying connection in 10 sec (Ctrl-C to quit)")
-            await asyncio.sleep(10)
+        message = json.loads(result)
+        wiser_entity_id = _get_wiser_entity_id(message)
+
+        if wiser_entity_id is None:
             return
-    _LOGGER.debug("Reveived the following message form wiser: %s", result)
-    message = json.loads(result)
 
-    wiser_entity_id = _get_wiser_entity_id(message)
-
-    if wiser_entity_id is None:
-        return
-
-    entity = [e for e in WISER_ENTITIES if e.wiser_entity_id == wiser_entity_id]
-
-    if entity == []:
-        _LOGGER.debug("No entity found for id %s", wiser_entity_id)
-        return
-
-    entity = entity[0]
-
-    entity.update_from_websocket_message(message)
+        # Loads and hvac groups can share the same id. Entities ignore messages
+        # of the other kind, so pass the message to every match.
+        for entity in WISER_ENTITIES:
+            if entity.wiser_entity_id == wiser_entity_id and entity.hass is not None:
+                entity.update_from_websocket_message(message)
+    except Exception:
+        _LOGGER.exception("Failed to process websocket message: %s", result)
 
 
 def _get_wiser_entity_id(message) -> str | None:
