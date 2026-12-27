@@ -28,9 +28,10 @@ class FellerApiResult:
 class FellerApiException(Exception):
     """Exception raised when a Feller API request fails."""
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, status_code: int | None = None) -> None:
         """Exception initialization."""
         super().__init__(message)
+        self.status_code = status_code
 
 
 class FellerApiClient:
@@ -49,6 +50,14 @@ class FellerApiClient:
     async def get_all_hvac_groups_async(self) -> FellerApiResult:
         """Get all hvac groups from the Wiser API."""
         return await self._send_request_async(endpoint="hvacgroups")
+
+    async def get_all_scenes_async(self) -> FellerApiResult:
+        """Get all scenes from the Wiser API."""
+        return await self._send_request_async(endpoint="scenes")
+
+    async def trigger_job_async(self, job_id: int) -> FellerApiResult:
+        """Run all sections of a job, e.g. the one behind a scene."""
+        return await self._send_request_async(endpoint=f"jobs/{job_id}/trigger")
 
     async def get_hvac_group_async(
         self, group_id: int, retry_count: int = 5
@@ -159,7 +168,8 @@ class FellerApiClient:
                         response.status,
                     )
                     raise FellerApiException(
-                        f"Wiser API Request to {url} failed with status {response.status}"
+                        f"Wiser API Request to {url} failed with status {response.status}",
+                        status_code=response.status,
                     )
                 data = await response.json()
 
@@ -183,13 +193,13 @@ class FellerApiClient:
                 raise FellerApiException(
                     f"Wiser API Request to {url} failed with status {response.status}"
                 )
-        except aiohttp.ClientError as e:
+        except (aiohttp.ClientError, TimeoutError) as e:
             _LOGGER.error(
-                "Wiser API request to endpoint %s with method %s failed: %s",
+                "Wiser API request to endpoint %s with method %s failed: %r",
                 endpoint,
                 method,
                 e,
             )
             raise FellerApiException(
-                f"Wiser API Request to {url} failed with error {e}"
+                f"Wiser API Request to {url} failed with error {e!r}"
             ) from e
