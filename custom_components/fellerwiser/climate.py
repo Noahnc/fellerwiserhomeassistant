@@ -13,23 +13,21 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 
-from .const import REQUEST_TIMEOUT_SECONDS
 from .feller_client import FellerApiClient
 from .main import WISER_ENTITIES
 
 _LOGGER = logging.getLogger(__name__)
 
+# The gateway resets connections when all groups are fetched at once
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     """Set up all the Feller Climate Entities."""
-    host = entry.data["host"]
-    apikey = entry.data["apikey"]
-
-    client = FellerApiClient(host, apikey, REQUEST_TIMEOUT_SECONDS)
-    result = await client.get_all_hvac_groups_async()
+    client = entry.runtime_data.client
 
     climate_entities = []
-    for group in result.data:
+    for group in entry.runtime_data.hvac_groups:
         climate_entities.append(FellerHvacGroup(group, client))
 
     WISER_ENTITIES.extend(climate_entities)
@@ -39,6 +37,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class FellerHvacGroup(ClimateEntity):
     """Representation of an Feller Climate Controller Channel."""
+
+    wiser_kind = "hvacgroup"
 
     def __init__(self, group: dict, client: FellerApiClient) -> None:
         """Initialize an Feller Hvac Group."""
@@ -73,7 +73,7 @@ class FellerHvacGroup(ClimateEntity):
         return self._wiser_id
 
     @property
-    def current_temperature(self):
+    def native_current_temperature(self):
         """Return the current temperature."""
         return self._current_temperature
 
@@ -83,7 +83,7 @@ class FellerHvacGroup(ClimateEntity):
         return False
 
     @property
-    def target_temperature(self):
+    def native_target_temperature(self):
         """Return the target temperature."""
         return self._target_temperature
 
@@ -91,6 +91,13 @@ class FellerHvacGroup(ClimateEntity):
     def hvac_mode(self):
         """Return the current operation mode."""
         return self._hvac_mode
+
+    @property
+    def hvac_action(self):
+        """Return whether the group is currently heating."""
+        if self._hvac_mode == HVACMode.OFF:
+            return HVACAction.OFF
+        return self._hvac_action
 
     @property
     def hvac_modes(self):
@@ -108,7 +115,7 @@ class FellerHvacGroup(ClimateEntity):
         return self._max_temp
 
     @property
-    def temperature_unit(self):
+    def native_temperature_unit(self):
         """Return the unit of measurement."""
         return self._temp_mode
 
@@ -154,13 +161,6 @@ class FellerHvacGroup(ClimateEntity):
         self._max_temp = result.data["max_temperature"]
 
     def update_from_websocket_message(self, message):
-        if "hvacgroup" not in message:
-            _LOGGER.debug(
-                "No hvacgroup in websocket message, skipping update of hvacgroup with id %s",
-                self._id,
-            )
-            return
-
         message = message["hvacgroup"]
 
         if "state" not in message:

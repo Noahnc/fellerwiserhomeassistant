@@ -7,24 +7,18 @@ from typing import Any
 
 from homeassistant.components.light import ATTR_BRIGHTNESS, LightEntity
 
-from .const import REQUEST_TIMEOUT_SECONDS
-
 # Import the device class from the component that you want to support
-from .feller_client import FellerApiClient, FellerApiException
+from .feller_client import FellerApiClient
 from .main import WISER_ENTITIES
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    host = entry.data["host"]
-    apikey = entry.data["apikey"]
-
-    client = FellerApiClient(host, apikey, REQUEST_TIMEOUT_SECONDS)
-    result = await client.get_all_loads_async()
+    client = entry.runtime_data.client
 
     light_entities = []
-    for value in result.data:
+    for value in entry.runtime_data.loads:
         if value["type"] in ["dim", "dali", "onoff"]:
             if value["unused"] == True:
                 continue
@@ -32,11 +26,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     WISER_ENTITIES.extend(light_entities)
 
-    async_add_entities(light_entities, True)
+    async_add_entities(light_entities)
 
 
 class FellerLight(LightEntity):
     """Representation of an Feller Light."""
+
+    wiser_kind = "load"
 
     def __init__(self, data, client: FellerApiClient) -> None:
         """Initialize an Feller Light."""
@@ -48,6 +44,9 @@ class FellerLight(LightEntity):
         self._brightness = None
         self._client: FellerApiClient = client
         self._type = data["type"]
+        # An incomplete state must not prevent the other entities from loading
+        if (data["state"] or {}).get("bri") is not None:
+            self._update_from_state(data["state"])
 
     @property
     def name(self) -> str:
@@ -133,26 +132,14 @@ class FellerLight(LightEntity):
             _LOGGER.debug("No state in update response for light %s", self._id)
             return
 
-        if result.data["state"]["bri"] is None:
-            self._brightness = 0
-            self._is_on = False
-            return
+        self._update_from_state(result.data["state"])
 
-        if result.data["state"]["bri"] > 0:
-            self._is_on = True
-        else:
-            self._is_on = False
-        self._brightness = result.data["state"]["bri"] / 39.22
+    def _update_from_state(self, state: dict) -> None:
+        self._brightness = (state["bri"] or 0) / 39.22
+        self._is_on = self._brightness > 0
 
     def update_from_websocket_message(self, message):
         """Updates the ligth from an websocket message."""
-
-        if "load" not in message:
-            _LOGGER.debug(
-                "No load in websocket message, skipping update of light with id %s",
-                self._id,
-            )
-            return
 
         message = message["load"]
 
@@ -177,18 +164,5 @@ class FellerLight(LightEntity):
             )
             return
 
-        if message["state"]["bri"] is None:
-            self._brightness = 0
-            self._is_on = False
-            self.schedule_update_ha_state()
-            return
-
-        if message["state"]["bri"] == 0:
-            self._is_on = False
-            self._brightness = 0
-            self.schedule_update_ha_state()
-            return
-
-        self._brightness = message["state"]["bri"] / 39.22
-        self._is_on = True
+        self._update_from_state(message["state"])
         self.schedule_update_ha_state()

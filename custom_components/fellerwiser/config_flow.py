@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlparse
 
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.data_entry_flow import AbortFlow, FlowResult
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DOMAIN
+from .const import DOMAIN, REQUEST_TIMEOUT_SECONDS
+from .feller_client import FellerApiClient, FellerApiException
 
 _LOGGER = logging.getLogger(__name__)
 
-# TODO adjust the data schema to the data that you need
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required("host"): str,
@@ -25,46 +25,29 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 )
 
 
-class PlaceholderHub:
-    """Placeholder class to make tests pass.
+def _normalize_host(host: str) -> str:
+    """Reduce a host or URL entered by the user to host[:port]."""
+    host = host.strip()
+    try:
+        netloc = urlparse(host if "://" in host else f"http://{host}").netloc
+    except ValueError as err:
+        raise CannotConnect from err
 
-    TODO Remove this placeholder class and replace with things from your PyPI package.
-    """
+    if not netloc:
+        raise CannotConnect
 
-    def __init__(self, host: str) -> None:
-        """Initialize."""
-        self.host = host
-
-    async def authenticate(self, apikey: str) -> bool:
-        """Test if we can authenticate with the host."""
-        return True
+    return netloc
 
 
-async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
-    """Validate the user input allows us to connect.
-
-    Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
-    """
-    # TODO validate the data can be used to set up a connection.
-
-    # If your PyPI package is not built with async, pass your methods
-    # to the executor:
-    # await hass.async_add_executor_job(
-    #     your_validate_func, data["username"], data["password"]
-    # )
-
-    hub = PlaceholderHub(data["host"])
-
-    if not await hub.authenticate(data["apikey"]):
-        raise InvalidAuth
-
-    # If you cannot connect:
-    # throw CannotConnect
-    # If the authentication is wrong:
-    # InvalidAuth
-
-    # Return info that you want to store in the config entry.
-    return {"title": "Name of the device"}
+async def _validate_connection(host: str, apikey: str) -> None:
+    """Check that the gateway is reachable and accepts the API key."""
+    client = FellerApiClient(host, apikey, REQUEST_TIMEOUT_SECONDS)
+    try:
+        await client.get_all_loads_async()
+    except FellerApiException as err:
+        if err.status_code in (401, 403):
+            raise InvalidAuth from err
+        raise CannotConnect from err
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -84,16 +67,23 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
 
         try:
-            info = await validate_input(self.hass, user_input)
+            host = _normalize_host(user_input["host"])
+            apikey = user_input["apikey"].strip()
+            self._async_abort_entries_match({"host": host})
+            await _validate_connection(host, apikey)
         except CannotConnect:
             errors["base"] = "cannot_connect"
         except InvalidAuth:
             errors["base"] = "invalid_auth"
+        except AbortFlow:
+            raise
         except Exception:  # pylint: disable=broad-except
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
-            return self.async_create_entry(title=info["title"], data=user_input)
+            return self.async_create_entry(
+                title=f"Feller Wiser ({host})", data={"host": host, "apikey": apikey}
+            )
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
