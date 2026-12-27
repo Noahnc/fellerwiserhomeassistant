@@ -47,6 +47,10 @@ class FellerApiClient:
         """Get all loads from the Wiser API."""
         return await self._send_request_async(endpoint="loads")
 
+    async def get_all_load_states_async(self) -> FellerApiResult:
+        """Get the states of all loads from the Wiser API."""
+        return await self._send_request_async(endpoint="loads/state")
+
     async def get_all_hvac_groups_async(self) -> FellerApiResult:
         """Get all hvac groups from the Wiser API."""
         return await self._send_request_async(endpoint="hvacgroups")
@@ -191,7 +195,8 @@ class FellerApiClient:
                     response.status,
                 )
                 raise FellerApiException(
-                    f"Wiser API Request to {url} failed with status {response.status}"
+                    f"Wiser API Request to {url} failed with status {response.status}",
+                    status_code=response.status,
                 )
         except (aiohttp.ClientError, TimeoutError) as e:
             _LOGGER.error(

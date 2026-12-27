@@ -47,7 +47,7 @@ Supported actions:
 
 - Turn on and off
 - Set target temperature
-- Receive live temperature and on/off state updates
+- Receive live temperature, on/off and heating state updates
 
 ### Scenes
 
@@ -57,13 +57,14 @@ Pressing a scene button triggers the matching Feller Wiser job.
 
 ## Requirements
 
-- Home Assistant `2025.1` or newer
+- Home Assistant `2026.11` or newer
 - A Feller Wiser gateway reachable from Home Assistant on the local network
 - A Feller Wiser API key
 
 The integration currently uses the gateway HTTP API and websocket endpoint at:
 
 - `http://<host>/api/loads`
+- `http://<host>/api/loads/state`
 - `http://<host>/api/hvacgroups`
 - `http://<host>/api/scenes`
 - `http://<host>/api/jobs`

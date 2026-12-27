@@ -6,7 +6,6 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import REQUEST_TIMEOUT_SECONDS
 from .feller_client import FellerApiClient
 
 
@@ -14,14 +13,10 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities
 ) -> None:
     """Set up a button for each Feller Wiser scene."""
-    client = FellerApiClient(
-        entry.data["host"], entry.data["apikey"], REQUEST_TIMEOUT_SECONDS
-    )
-    result = await client.get_all_scenes_async()
-
+    data = entry.runtime_data
     async_add_entities(
-        FellerScene(scene, client)
-        for scene in result.data
+        FellerScene(scene, data.client)
+        for scene in data.scenes
         if scene.get("job") is not None
     )
 

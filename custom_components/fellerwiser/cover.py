@@ -9,7 +9,6 @@ from homeassistant.components.cover import ATTR_POSITION, CoverEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import REQUEST_TIMEOUT_SECONDS
 from .feller_client import FellerApiClient
 from .main import WISER_ENTITIES
 
@@ -19,15 +18,11 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities
 ) -> None:
-    """Set up all the Feller Climate Entities."""
-    host = entry.data["host"]
-    apikey = entry.data["apikey"]
-
-    client = FellerApiClient(host, apikey, REQUEST_TIMEOUT_SECONDS)
-    result = await client.get_all_loads_async()
+    """Set up all the Feller covers."""
+    client = entry.runtime_data.client
 
     cover_entries = []
-    for value in result.data:
+    for value in entry.runtime_data.loads:
         if value["type"] == "motor":
             if value["unused"]:
                 continue
@@ -35,11 +30,13 @@ async def async_setup_entry(
 
     WISER_ENTITIES.extend(cover_entries)
 
-    async_add_entities(cover_entries, True)
+    async_add_entities(cover_entries)
 
 
 class FellerCover(CoverEntity):
     """Represents an Feller Cover."""
+
+    wiser_kind = "load"
 
     def __init__(self, data, client: FellerApiClient) -> None:
         """Initialize an Feller Cover."""
@@ -55,6 +52,9 @@ class FellerCover(CoverEntity):
         self._is_partially_opened = False
         self._position = None
         self._client: FellerApiClient = client
+        # An incomplete state must not prevent the other entities from loading
+        if (data["state"] or {}).get("level") is not None:
+            self._update_from_state(data["state"])
 
     @property
     def name(self) -> str:
@@ -126,42 +126,10 @@ class FellerCover(CoverEntity):
     async def async_update(self) -> None:
         result = await self._client.get_load_async(self._wiser_id)
 
-        # ha: 100 = open, 0 = closed
-        # feller: 10000 = closed, 0 = open
-        self._position = int(100 - result.data["state"]["level"] / 100)
-
-        if result.data["state"]["moving"] == "stop":
-            self._is_closing = False
-            self._is_opening = False
-        if result.data["state"]["moving"] == "up":
-            self._is_closing = False
-            self._is_opening = True
-        if result.data["state"]["moving"] == "down":
-            self._is_closing = True
-            self._is_opening = False
-
-        if self._position >= 100:
-            self._is_closed = False
-            self._is_opened = True
-            self._is_partially_opened = False
-        elif self._position <= 0:
-            self._is_closed = True
-            self._is_opened = False
-            self._is_partially_opened = False
-        else:
-            self._is_closed = False
-            self._is_opened = False
-            self._is_partially_opened = True
+        self._update_from_state(result.data["state"])
 
     def update_from_websocket_message(self, message):
         """Updates the cover state from an websocket message."""
-
-        if "load" not in message:
-            _LOGGER.debug(
-                "No load in websocket message, skipping update of cover with id %s",
-                self._id,
-            )
-            return
 
         message = message["load"]
 
@@ -172,32 +140,15 @@ class FellerCover(CoverEntity):
             )
             return
 
-        position = message["state"]["level"]
-        moving = message["state"]["moving"]
-
-        self._position = int(100 - position / 100)
-
-        if moving == "stop":
-            self._is_closing = False
-            self._is_opening = False
-        if moving == "up":
-            self._is_closing = False
-            self._is_opening = True
-        if moving == "down":
-            self._is_closing = True
-            self._is_opening = False
-
-        if self._position >= 100:
-            self._is_closed = False
-            self._is_opened = True
-            self._is_partially_opened = False
-        elif self._position <= 0:
-            self._is_closed = True
-            self._is_opened = False
-            self._is_partially_opened = False
-        else:
-            self._is_closed = False
-            self._is_opened = False
-            self._is_partially_opened = True
-
+        self._update_from_state(message["state"])
         self.schedule_update_ha_state()
+
+    def _update_from_state(self, state: dict) -> None:
+        # ha: 100 = open, 0 = closed
+        # feller: 10000 = closed, 0 = open
+        self._position = int(100 - state["level"] / 100)
+        self._is_opening = state.get("moving") == "up"
+        self._is_closing = state.get("moving") == "down"
+        self._is_opened = self._position >= 100
+        self._is_closed = self._position <= 0
+        self._is_partially_opened = 0 < self._position < 100
